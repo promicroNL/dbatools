@@ -673,6 +673,34 @@ function Install-DbaInstance {
             if (Test-Bound -ParameterName ConfigurationFile) {
                 try {
                     $config = Read-IniFile -Path $ConfigurationFile
+                    # If the user did not explicitly specify -InstanceName, but the configuration file did,
+                    # we should use the INI-defined instance for post-install configuration steps (like setting TCP port).
+                    # Otherwise, we may end up applying changes to the default instance (MSSQLSERVER) when -SqlInstance
+                    # was specified as just the computer name.
+                    if (-not (Test-Bound -ParameterName InstanceName)) {
+                        try {
+                            # dbatools stores INI sections as top-level keys; pick the first section if $mainKey is not set yet
+                            # (this keeps the code resilient to future refactors and different INI formats).
+                            if (-not $mainKey) {
+                                $mainKey = ($config.Keys | Select-Object -First 1)
+                            }
+
+                            $configNode = $config.$mainKey
+
+                            # SQL setup INI uses INSTANCENAME for named instances and MSSQLSERVER for default.
+                            # Some INIs may have INSTANCEID; treat it as fallback.
+                            $iniInstance = $null
+                            if ($configNode -and $configNode.INSTANCENAME) { $iniInstance = $configNode.INSTANCENAME }
+                            elseif ($configNode -and $configNode.INSTANCEID) { $iniInstance = $configNode.INSTANCEID }
+
+                            if ($iniInstance -and $iniInstance -ne $instance) {
+                                Write-Message -Level Verbose -Message "InstanceName not explicitly specified; using instance name from ConfigurationFile: '$iniInstance'."
+                                $instance = $iniInstance
+                            }
+                        } catch {
+                            Write-Message -Level Verbose -Message "Could not determine instance name from ConfigurationFile. Proceeding with instance '$instance'."
+                        }
+                    }
                 } catch {
                     Stop-Function -Message "Failed to read config file $ConfigurationFile" -ErrorRecord $_
                 }
